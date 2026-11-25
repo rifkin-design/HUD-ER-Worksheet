@@ -615,7 +615,7 @@
   <div style="text-align:right;font-size:12px;opacity:0.85;">
     <div style="font-weight:600;">AZ-RI Consultants</div>
     <div>Environmental Compliance Services</div>
-    <div style="font-size:10px;opacity:0.7;margin-top:2px;">Build v181</div>
+    <div style="font-size:10px;opacity:0.7;margin-top:2px;">Build v182</div>
   </div>
 </header>
 
@@ -645,7 +645,7 @@
   <button class="secondary" onclick="saveJSONQuick()" title="Save the review to its JSON file in one click (the file chosen with Save As — remembered per project). First time: asks where to save." style="font-weight:700;">💾 Save</button>
   <button class="secondary" onclick="saveJSONAs()" title="Choose where to save the review JSON (and its file name). Remembered per project in this browser — can be a different place from the 📁 Save folder.">Save As (JSON)</button><span id="azrJsonLabel" style="font-size:11px;color:#4a5568;align-self:center;"></span>
   <span id="azrDirtyFlag" style="display:none;align-self:center;font-size:11px;font-weight:700;color:#9b2c2c;background:#fed7d7;border:1px solid #9b2c2c;border-radius:4px;padding:2px 7px;" title="Changes since the last Save — click 💾 Save">● Unsaved changes</span>
-  <button class="secondary" onclick="document.getElementById('loadFile').click()">Load Review</button>
+  <button class="secondary" onclick="azrLoadReview()" title="Open a saved review JSON — Save then writes back to that same file">Load Review</button>
   <input type="file" id="loadFile" accept=".json" style="display:none" onchange="loadJSON(event)">
   <button class="secondary" onclick="loadSample()">Load Sample Site</button>
   <button class="danger" onclick="resetForm()">Reset Form</button>
@@ -10934,6 +10934,20 @@ function gatherData() {
 // to that file in one click (asks once per visit to allow editing). A red "● Unsaved changes" flag shows whenever the
 // review differs from what was last saved or loaded, and closing / reloading the tab with unsaved changes asks first.
 let AZR_JSON = null, AZR_JSON_KEY = null, AZR_SAVED_SIG = null;
+/* (v182) the file this review was opened from or last saved to in this session — Save writes to it and Save As starts in its folder,
+   even if the project name is edited afterwards (the remembered-by-project-name file is only the fallback) */
+let AZR_OPENED = null, AZR_OPENING = null;   // v182
+async function azrLoadReview() {
+  if (window.showOpenFilePicker) {
+    try {
+      const cur = AZR_OPENED || AZR_JSON;
+      const [h] = await window.showOpenFilePicker({ id: 'azri-hud-er-json', ...(cur ? { startIn: cur } : (typeof AZR_DIR !== 'undefined' && AZR_DIR) ? { startIn: AZR_DIR } : {}), types: [{ description: 'JSON Review File', accept: { 'application/json': ['.json'] } }] });
+      const f = await h.getFile(); AZR_OPENING = h; loadJSON({ target: { files: [f], value: '' } }); return;
+    } catch (e) { if (e && e.name === 'AbortError') return; console.warn('[Load Review] file picker unavailable — using the plain file chooser', e); }
+  }
+  document.getElementById('loadFile').click();
+}
+
 function azrSig() {
   try {
     const d = gatherData();
@@ -10969,9 +10983,11 @@ async function azrJsonWrite(handle, json) {
   const w = await handle.createWritable(); await w.write(json); await w.close();
 }
 async function saveJSONQuick() {
-  if (azrProjKey() !== AZR_JSON_KEY) await azrJsonLoad();
-  if (!AZR_JSON || !window.showSaveFilePicker) return saveJSONAs();
-  try { const sig = azrSig(); await azrJsonWrite(AZR_JSON, azrReviewJson()); AZR_SAVED_SIG = sig; azrDirtyUi(); azrSavedToast(AZR_JSON.name, 'review file'); }
+  if (!AZR_OPENED && azrProjKey() !== AZR_JSON_KEY) await azrJsonLoad();
+  const target = AZR_OPENED || AZR_JSON;   // (v182)
+  if (!target || !window.showSaveFilePicker) return saveJSONAs();
+  try { const sig = azrSig(); await azrJsonWrite(target, azrReviewJson()); AZR_SAVED_SIG = sig; azrDirtyUi(); azrSavedToast(target.name, 'review file');
+    const k = azrProjKey(); if (k && target !== AZR_JSON) { AZR_JSON = target; AZR_JSON_KEY = k; try { await azrDirIdb('put', 'json:' + k, target); } catch (e) {} azrJsonUi(); } }
   catch (e) { if (e && e.name === 'AbortError') return; console.warn('[Save] could not write the remembered file — choosing again', e); return saveJSONAs(); }
 }
 function saveJSON() { return saveJSONAs(); }   // older buttons / callers
@@ -10986,13 +11002,13 @@ async function saveJSONAs() {
   if (window.showSaveFilePicker) {
     try {
       const handle = await window.showSaveFilePicker({
-        suggestedName: (AZR_JSON && AZR_JSON.name) || suggestedName, id: 'azri-hud-er-json', ...(AZR_JSON ? { startIn: AZR_JSON } : AZR_DIR ? { startIn: AZR_DIR } : {}),   // (v171) reopens where the review was last saved
+        suggestedName: ((AZR_OPENED || AZR_JSON) && (AZR_OPENED || AZR_JSON).name) || suggestedName, id: 'azri-hud-er-json', ...((AZR_OPENED || AZR_JSON) ? { startIn: (AZR_OPENED || AZR_JSON) } : AZR_DIR ? { startIn: AZR_DIR } : {}),   /* (v182) the opened file first */   // (v171) reopens where the review was last saved
         types: [{ description: 'JSON Review File', accept: { 'application/json': ['.json'] } }]
       });
       const writable = await handle.createWritable();
       await writable.write(json);
       await writable.close();
-      AZR_JSON = handle; const k = azrProjKey(); AZR_JSON_KEY = k;
+      AZR_JSON = handle; AZR_OPENED = handle; const k = azrProjKey(); AZR_JSON_KEY = k;
       if (k) { try { await azrDirIdb('put', 'json:' + k, handle); } catch (e) { console.warn('[Save As] file location not remembered', e); } }
       AZR_SAVED_SIG = sig; azrDirtyUi(); azrJsonUi(); azrSavedToast(handle.name, 'review file');
       return;
@@ -11188,13 +11204,15 @@ function loadJSON(event) {
     // Safety net: rebuild the summary once more after the load settles, so it always
     // reflects the loaded statuses and write-ups even if a step above hiccuped.
     setTimeout(() => { try { updateMatrix(); buildResourceLinks(); applyEJNotApplicable(); } catch (e) { console.warn('post-load summary refresh failed:', e); } }, 150);
-    setTimeout(() => { azrJsonLoad(); azrSettleSaved(); }, 300);   // (v171) just-loaded file = saved state; pick up the remembered Save As file for this project
+    const opened = AZR_OPENING; AZR_OPENING = null; AZR_OPENED = opened || null;   // (v182) plain file chooser = no location known
+    setTimeout(async () => { await azrJsonLoad(); if (AZR_OPENED) { AZR_JSON = AZR_OPENED; const k = azrProjKey(); AZR_JSON_KEY = k; if (k) { try { await azrDirIdb('put', 'json:' + k, AZR_OPENED); } catch (e) {} } azrJsonUi(); } azrSettleSaved(); }, 300);   // (v171) just-loaded file = saved state; pick up the remembered Save As file for this project
   };
   reader.readAsText(file);
 }
 
 function resetForm() {
   if (!confirm('Clear all fields? This cannot be undone unless you saved a JSON copy.')) return;
+  AZR_OPENED = null;   // (v182) a cleared form is a new review
   document.querySelectorAll('input[type="text"], input[type="date"], input[type="number"], input[type="email"], input[type="tel"], input[type="url"], textarea').forEach(el => el.value = '');
   document.querySelectorAll('input[type="hidden"][data-field]').forEach(el => el.value = '');   // (v168) e.g. ESA species table JSON
   document.querySelectorAll('input[type="checkbox"]').forEach(el => { if (el.id !== 'eaToggle' && el.id !== 'mapToggle') el.checked = false; });   // (v168) activities / planned use / packet ticks
@@ -11308,6 +11326,7 @@ const SAMPLE = {
 
 function loadSample() {
   if (!confirm('Load the Desert Vista Senior Apartments sample? This will overwrite any current data.')) return;
+  AZR_OPENED = null;   // (v182)
   document.querySelectorAll('input[type="radio"]').forEach(el => el.checked = false);
   Object.entries(SAMPLE.fields).forEach(([k, v]) => {
     const el = document.querySelector(`[data-field="${k}"]`);
@@ -14169,7 +14188,7 @@ function renderHerosCitations() {
 
 // Initialize map and state pack after DOM is ready
 window.addEventListener('load', () => {
-  console.log('%c[AZ-RI HUD ER Form] Build v181 loaded', 'background:#0f2a44;color:white;padding:2px 8px;border-radius:3px;');
+  console.log('%c[AZ-RI HUD ER Form] Build v182 loaded', 'background:#0f2a44;color:white;padding:2px 8px;border-radius:3px;');
   console.log('  v180: (Nathaniel) cover photo cropped to the Phase I ESA default (4:3, 1200 x 900, centred — saved covers too, when the report is built); Site Contamination write-up "Limited ESA — no RECs".');
   console.log('  v179: Screen 5000 — Mitigation Plan memo (HUD Tracking Template, Word): lists Follow-Up authorities / EA factors rated 3-4 as issues to evaluate, adds a row for each, inserts HUD standard 4-item plan, Comments on Completed Measures per row, builds the .docx from HUD template.');
   console.log('  v178: staff roster (Scott Rifkin, Nathaniel Alper, Brandon Dillow) with bios and blue signatures — Client Report gets a Qualifications of Preparers section for the ticked Report team; ESA Section 7 / Section 106 letters print the signer\'s signature and default title when the signer is on the roster.');
