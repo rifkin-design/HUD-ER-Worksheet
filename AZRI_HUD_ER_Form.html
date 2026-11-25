@@ -615,7 +615,7 @@
   <div style="text-align:right;font-size:12px;opacity:0.85;">
     <div style="font-weight:600;">AZ-RI Consultants</div>
     <div>Environmental Compliance Services</div>
-    <div style="font-size:10px;opacity:0.7;margin-top:2px;">Build v180</div>
+    <div style="font-size:10px;opacity:0.7;margin-top:2px;">Build v181</div>
   </div>
 </header>
 
@@ -776,6 +776,7 @@
     <!-- PROJECT NAME -->
     <div class="field-grid">
       <div class="full"><label><span style="color:#c00;">*</span> Project Name</label><input type="text" data-field="projectName"></div>
+      <div><label>AZ-RI Project No. <span style="font-weight:400;color:var(--gray);font-size:11px;">— links this review to its row in the AZ-RI Project Status Tracker (not printed)</span></label><input type="text" data-field="azriProjectNo" placeholder="e.g., 260527-1"></div>
     </div>
     <!-- HEROS Review ID is system-generated and does NOT appear on the HEROS 1105 screen; kept as hidden fields for reports & save/load -->
     <input type="hidden" data-field="herosNumber">
@@ -11021,6 +11022,41 @@ window.addEventListener('beforeunload', e => { if (azrIsDirty()) { e.preventDefa
   resetForm = function () { const before = azrSig(); const r = _rf.apply(this, arguments); setTimeout(() => { if (azrSig() !== before) azrSettleSaved(); }, 300); return r; };
   loadSample = function () { const r = _ls.apply(this, arguments); setTimeout(azrSettleSaved, 300); return r; }; }
 
+
+/* ===== Build v181 (Scott 2026-11-25): status snapshot for the AZ-RI Project Status Tracker =====================================
+   Every few seconds, when anything changed, the form leaves a short summary in this browser (localStorage "azri-hud-snapshots"):
+   each authority's status (Compliant / Follow-Up / Awaiting / N/A / Exempt / not set), supporting-document counts and the
+   level of review, keyed by the AZ-RI Project No. (or the project name when that is blank). The Project Status Tracker
+   (same site) shows it on the HUD ER row. Nothing is uploaded; the review file is untouched. */
+const HUD_SNAP_KEY = 'azri-hud-snapshots';
+function hudSnapBuild() {
+  const f = getProjectFields(); const no = String(f.azriProjectNo || '').trim(), name = String(f.projectName || '').trim();
+  if (!no && !name) return null;
+  const auth = [];
+  AUTHORITIES.forEach(a => {
+    const r = document.querySelector('input[name="' + a.id + '_status"]:checked'); const s = r ? r.value : '';
+    const d = (typeof supportingDocs !== 'undefined' && supportingDocs[a.id]) ? supportingDocs[a.id].length : 0;
+    if (a.id === 'housing_map' && !s && !d) return;   // MAP-only card
+    auth.push({ l: String(a.name).replace(/&amp;/g, '&'), s, d });
+  });
+  let docs = 0; try { Object.keys(supportingDocs || {}).forEach(k => { if (!/^cr_/.test(k)) docs += (supportingDocs[k] || []).length; }); } catch (e) {}
+  let by = ''; try { by = localStorage.getItem('azri-pst-user') || ''; } catch (e) {}
+  return { no, name, addr: String(f.siteAddress || '').trim(), app: 'HUD ER', level: String(f.reviewLevel || '').trim(), auth, docs, at: new Date().toISOString(), by, build: 'v181' };
+}
+let _hudSnapSig = '';
+function hudSnapWrite() {
+  try {
+    const s = hudSnapBuild(); if (!s) return;
+    const sig = JSON.stringify([s.no, s.name, s.level, s.auth, s.docs]); if (sig === _hudSnapSig) return; _hudSnapSig = sig;
+    let all = {}; try { all = JSON.parse(localStorage.getItem(HUD_SNAP_KEY) || '{}') || {}; } catch (e) { all = {}; }
+    const key = s.no || ('name:' + s.name.toLowerCase().replace(/\s+/g, ' '));
+    Object.keys(all).forEach(k => { const x = all[k]; if (!x || Date.parse(x.at || 0) < Date.now() - 180 * 864e5) delete all[k];
+      else if (k !== key && s.no && x.name && x.name === s.name && k.indexOf('name:') === 0) delete all[k]; });   // a number was added: drop the name-keyed copy
+    all[key] = s; localStorage.setItem(HUD_SNAP_KEY, JSON.stringify(all));
+  } catch (e) { console.warn('[tracker snapshot]', e); }
+}
+setInterval(hudSnapWrite, 6000); setTimeout(hudSnapWrite, 2500);
+
 function loadJSON(event) {
   const file = event.target.files[0];
   if (!file) return;
@@ -14133,7 +14169,7 @@ function renderHerosCitations() {
 
 // Initialize map and state pack after DOM is ready
 window.addEventListener('load', () => {
-  console.log('%c[AZ-RI HUD ER Form] Build v180 loaded', 'background:#0f2a44;color:white;padding:2px 8px;border-radius:3px;');
+  console.log('%c[AZ-RI HUD ER Form] Build v181 loaded', 'background:#0f2a44;color:white;padding:2px 8px;border-radius:3px;');
   console.log('  v180: (Nathaniel) cover photo cropped to the Phase I ESA default (4:3, 1200 x 900, centred — saved covers too, when the report is built); Site Contamination write-up "Limited ESA — no RECs".');
   console.log('  v179: Screen 5000 — Mitigation Plan memo (HUD Tracking Template, Word): lists Follow-Up authorities / EA factors rated 3-4 as issues to evaluate, adds a row for each, inserts HUD standard 4-item plan, Comments on Completed Measures per row, builds the .docx from HUD template.');
   console.log('  v178: staff roster (Scott Rifkin, Nathaniel Alper, Brandon Dillow) with bios and blue signatures — Client Report gets a Qualifications of Preparers section for the ticked Report team; ESA Section 7 / Section 106 letters print the signer\'s signature and default title when the signer is on the roster.');
