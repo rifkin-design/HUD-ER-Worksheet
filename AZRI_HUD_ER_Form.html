@@ -615,7 +615,7 @@
   <div style="text-align:right;font-size:12px;opacity:0.85;">
     <div style="font-weight:600;">AZ-RI Consultants</div>
     <div>Environmental Compliance Services</div>
-    <div style="font-size:10px;opacity:0.7;margin-top:2px;">Build v182</div>
+    <div style="font-size:10px;opacity:0.7;margin-top:2px;">Build v183</div>
   </div>
 </header>
 
@@ -10983,7 +10983,7 @@ async function azrJsonWrite(handle, json) {
   const w = await handle.createWritable(); await w.write(json); await w.close();
 }
 async function saveJSONQuick() {
-  if (!AZR_OPENED && azrProjKey() !== AZR_JSON_KEY) await azrJsonLoad();
+  // (v183 (Nathaniel 2026-12-03)) no lookup of a file remembered for another project name
   const target = AZR_OPENED || AZR_JSON;   // (v182)
   if (!target || !window.showSaveFilePicker) return saveJSONAs();
   try { const sig = azrSig(); await azrJsonWrite(target, azrReviewJson()); AZR_SAVED_SIG = sig; azrDirtyUi(); azrSavedToast(target.name, 'review file');
@@ -11002,7 +11002,7 @@ async function saveJSONAs() {
   if (window.showSaveFilePicker) {
     try {
       const handle = await window.showSaveFilePicker({
-        suggestedName: ((AZR_OPENED || AZR_JSON) && (AZR_OPENED || AZR_JSON).name) || suggestedName, id: 'azri-hud-er-json', ...((AZR_OPENED || AZR_JSON) ? { startIn: (AZR_OPENED || AZR_JSON) } : AZR_DIR ? { startIn: AZR_DIR } : {}),   /* (v182) the opened file first */   // (v171) reopens where the review was last saved
+        suggestedName: ((AZR_OPENED || AZR_JSON) && (AZR_OPENED || AZR_JSON).name) || suggestedName, ...((AZR_OPENED || AZR_JSON) ? { startIn: (AZR_OPENED || AZR_JSON) } : AZR_DIR ? { id: 'azri-hud-er-json', startIn: AZR_DIR } : { id: 'azri-hud-er-json' }),   /* (v183 (Nathaniel 2026-12-03)) the opened file's folder wins */   /* (v182) the opened file first */   // (v171) reopens where the review was last saved
         types: [{ description: 'JSON Review File', accept: { 'application/json': ['.json'] } }]
       });
       const writable = await handle.createWritable();
@@ -11037,6 +11037,58 @@ window.addEventListener('beforeunload', e => { if (azrIsDirty()) { e.preventDefa
 { const _rf = resetForm, _ls = loadSample;
   resetForm = function () { const before = azrSig(); const r = _rf.apply(this, arguments); setTimeout(() => { if (azrSig() !== before) azrSettleSaved(); }, 300); return r; };
   loadSample = function () { const r = _ls.apply(this, arguments); setTimeout(azrSettleSaved, 300); return r; }; }
+
+/* ===== v183 (Nathaniel 2026-12-03) (Nathaniel 2026-12-03): CLEAN LOAD =========================================================
+   📂 Loading a JSON first restarts this program completely empty — nothing from the project that was open carries
+   over (no answers, attachments, figures, file names or typed text) — and only then reads the new file. For the moment
+   of the restart the file is parked in this browser (IndexedDB "azri_cleanload_hud-er-worksheet") and it is deleted as soon as it
+   is read back. The Save target is the file that was just opened (Save As starts in its folder with its name); a file
+   location remembered for another project is never used. A file opened without a known location (plain file chooser)
+   leaves no Save target — the next Save asks where to save. */
+const CL_DB = "azri_cleanload_hud-er-worksheet";
+let CL_RESUMING = false, CL_BUSY = false;
+function clDb(){ return new Promise((res,rej)=>{ const r=indexedDB.open(CL_DB,1); r.onupgradeneeded=()=>r.result.createObjectStore("kv"); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }
+async function clPut(v){ const db=await clDb(); try{ await new Promise((res,rej)=>{ const tx=db.transaction("kv","readwrite"); tx.objectStore("kv").put(v,"pending"); tx.oncomplete=res; tx.onerror=()=>rej(tx.error); tx.onabort=()=>rej(tx.error); }); } finally{ db.close(); } }
+async function clTake(){ const db=await clDb(); try{ return await new Promise((res,rej)=>{ const tx=db.transaction("kv","readwrite"); const st=tx.objectStore("kv"); const rq=st.get("pending"); rq.onsuccess=()=>{ if(rq.result!==undefined) st.delete("pending"); }; tx.oncomplete=()=>res(rq.result||null); tx.onerror=()=>rej(tx.error); }); } finally{ db.close(); } }
+function clVeil(msg){ let el=document.getElementById("clVeil"); if(!el){ el=document.createElement("div"); el.id="clVeil"; el.style.cssText="position:fixed;inset:0;z-index:2147483000;background:rgba(255,255,255,.94);display:flex;align-items:center;justify-content:center;font:600 15px Arial,Helvetica,sans-serif;color:#1f3a5f;text-align:center;padding:24px"; (document.body||document.documentElement).appendChild(el); } el.textContent=msg; el.style.display="flex"; }
+function clUnveil(){ const el=document.getElementById("clVeil"); if(el) el.style.display="none"; }
+async function clRestart(text, handle, fileName, kind){
+  if(CL_BUSY) return true; CL_BUSY=true;
+  const name=fileName||(handle&&handle.name)||"";
+  clVeil("📂 Opening "+(name||"the file")+" in a fresh, empty copy of the program…");
+  try{ await clPut({text:String(text), handle:handle||null, fileName:name, kind:kind||"project", at:Date.now()}); }
+  catch(e){ console.warn("[clean load] could not park the file for the restart — loading it in place instead", e); CL_BUSY=false; clUnveil(); return false; }
+  try{ AZR_SAVED_SIG = null; }catch(e){}
+  try{  }catch(e){}
+  location.reload(); return true;
+}
+/* start a clean load; if the browser cannot park the file, fall back to loading it in place */
+function clLoad(text, handle, fileName, kind, applyInPlace){
+  clRestart(text, handle, fileName, kind).then(ok=>{ if(!ok){ CL_RESUMING=true; try{ applyInPlace(); } finally{ CL_RESUMING=false; } } });
+}
+async function clResume(){
+  let p=null; try{ p=await clTake(); }catch(e){ return; }
+  if(!p || p.text==null || Date.now()-(+p.at||0) > 10*60*1000) return;
+  clVeil("📂 Opening "+(p.fileName||"the file")+"…");
+  for(let i=0;i<150 && !(document.readyState==="complete");i++) await new Promise(r=>setTimeout(r,100));
+  await new Promise(r=>setTimeout(r,1200));
+  CL_RESUMING=true;
+  try{ AZR_OPENING = p.handle || null; loadJSON({ target: { files: [new File([p.text], p.fileName || "review.json", { type: "application/json" })], value: "" } }); }catch(e){ console.error("[clean load]", e); alert("Could not open "+(p.fileName||"the file")+": "+(e&&e.message||e)); }
+  finally{ CL_RESUMING=false; clUnveil(); }
+}
+/* ===== end CLEAN LOAD ===== */
+/* (v183 (Nathaniel 2026-12-03)) 📂 Load Review restarts the worksheet empty, then reads the file (nothing from the review that was open carries over) */
+{ const _lj = loadJSON; loadJSON = function (event) {
+    if (CL_RESUMING) return _lj.apply(this, arguments);
+    const tgt = event && event.target; const file = tgt && tgt.files && tgt.files[0]; if (!file) return;
+    const handle = AZR_OPENING; AZR_OPENING = null; try { if (tgt && "value" in tgt) tgt.value = ""; } catch (e) {}
+    file.text().then(text => {
+      try { JSON.parse(text); } catch (e) { alert("Could not load file: " + e.message); return; }
+      if (azrIsDirty() && !confirm("Open " + file.name + "? Unsaved changes to the review open here will be lost (💾 Save first if you need them).")) return;
+      clLoad(text, handle, file.name, "review", () => { AZR_OPENING = handle; _lj.call(this, { target: { files: [new File([text], file.name, { type: "application/json" })], value: "" } }); });
+    });
+  }; }
+window.addEventListener('load', () => setTimeout(clResume, 0));
 
 
 /* ===== Build v181 (Scott 2026-11-25): status snapshot for the AZ-RI Project Status Tracker =====================================
@@ -11205,7 +11257,7 @@ function loadJSON(event) {
     // reflects the loaded statuses and write-ups even if a step above hiccuped.
     setTimeout(() => { try { updateMatrix(); buildResourceLinks(); applyEJNotApplicable(); } catch (e) { console.warn('post-load summary refresh failed:', e); } }, 150);
     const opened = AZR_OPENING; AZR_OPENING = null; AZR_OPENED = opened || null;   // (v182) plain file chooser = no location known
-    setTimeout(async () => { await azrJsonLoad(); if (AZR_OPENED) { AZR_JSON = AZR_OPENED; const k = azrProjKey(); AZR_JSON_KEY = k; if (k) { try { await azrDirIdb('put', 'json:' + k, AZR_OPENED); } catch (e) {} } azrJsonUi(); } azrSettleSaved(); }, 300);   // (v171) just-loaded file = saved state; pick up the remembered Save As file for this project
+    setTimeout(async () => { AZR_JSON = AZR_OPENED || null; const k = azrProjKey(); AZR_JSON_KEY = k; if (k) { try { if (AZR_OPENED) await azrDirIdb('put', 'json:' + k, AZR_OPENED); else await azrDirIdb('del', 'json:' + k); } catch (e) {} } azrJsonUi(); azrSettleSaved(); }, 300);   // (v183 (Nathaniel 2026-12-03)) Save goes to the file just opened — or asks (plain chooser); a file remembered for this project name is never used   // (v171) just-loaded file = saved state; pick up the remembered Save As file for this project
   };
   reader.readAsText(file);
 }
@@ -11213,6 +11265,7 @@ function loadJSON(event) {
 function resetForm() {
   if (!confirm('Clear all fields? This cannot be undone unless you saved a JSON copy.')) return;
   AZR_OPENED = null;   // (v182) a cleared form is a new review
+  AZR_JSON = null; AZR_JSON_KEY = null; try { azrJsonUi(); } catch (e) {}   // (v183 (Nathaniel 2026-12-03)) ...and Save no longer points at the old review's file
   document.querySelectorAll('input[type="text"], input[type="date"], input[type="number"], input[type="email"], input[type="tel"], input[type="url"], textarea').forEach(el => el.value = '');
   document.querySelectorAll('input[type="hidden"][data-field]').forEach(el => el.value = '');   // (v168) e.g. ESA species table JSON
   document.querySelectorAll('input[type="checkbox"]').forEach(el => { if (el.id !== 'eaToggle' && el.id !== 'mapToggle') el.checked = false; });   // (v168) activities / planned use / packet ticks
@@ -11327,6 +11380,7 @@ const SAMPLE = {
 function loadSample() {
   if (!confirm('Load the Desert Vista Senior Apartments sample? This will overwrite any current data.')) return;
   AZR_OPENED = null;   // (v182)
+  AZR_JSON = null; AZR_JSON_KEY = null; try { azrJsonUi(); } catch (e) {}   // (v183 (Nathaniel 2026-12-03))
   document.querySelectorAll('input[type="radio"]').forEach(el => el.checked = false);
   Object.entries(SAMPLE.fields).forEach(([k, v]) => {
     const el = document.querySelector(`[data-field="${k}"]`);
